@@ -1,32 +1,40 @@
 #!/usr/bin/env python3
 """
-md2confluence - 将 Markdown 转为 Confluence 友好的富文本并复制到剪贴板
+md2confluence - 将 Markdown 转为 Confluence 富文本并复制到剪贴板
 
 用法：
     cat file.md | python3 md2confluence.py              # 管道读
     python3 md2confluence.py file.md                    # 文件读
     python3 md2confluence.py -p "**bold** text"         # 参数读
 
-原理：
-    - 用 markdown 库将 MD 转为 HTML
-    - 用 xclip 将 HTML 写入系统剪贴板的 text/html MIME 类型
-    - xclip 作为守护进程保持运行，向各应用提供剪贴板内容
-    - Confluence 编辑器读取 text/html 粘贴为富文本
+平台支持：
+    - Linux (X11): 用 xclip
+    - macOS:       用 osascript (AppleScript)
 """
 
-import sys, os, subprocess, tempfile
+import sys, os, subprocess, platform, shutil, tempfile
 from pathlib import Path
 
 # ── 确保 uv 虚拟环境中的依赖可用 ──
-venv_site = os.path.expanduser("~/workspace/.venv/lib/python3.12/site-packages")
-if os.path.isdir(venv_site) and venv_site not in sys.path:
-    sys.path.insert(0, venv_site)
+HERE = Path(__file__).parent.resolve()
+venv_paths = [
+    HERE / ".venv" / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages",
+    Path.home() / "workspace" / ".venv" / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages",
+]
+for vp in venv_paths:
+    if vp.is_dir() and str(vp) not in sys.path:
+        sys.path.insert(0, str(vp))
 
 try:
     import markdown
 except ImportError:
-    print("❌ 缺少依赖，运行: uv pip install markdown", file=sys.stderr)
+    print("❌ 缺少依赖，运行: pip install markdown", file=sys.stderr)
     sys.exit(1)
+
+
+# ── 平台检测 ──
+
+SYSTEM = platform.system()  # "Linux" | "Darwin" | "Windows"
 
 
 def convert(md_text: str) -> str:
@@ -69,12 +77,33 @@ def convert(md_text: str) -> str:
 </html>"""
 
 
-def copy_to_clipboard(html_text: str) -> bool:
-    """将 HTML 写入系统剪贴板的 text/html MIME 类型（在 Confluence 中粘贴为富文本）"""
-    # 写临时文件供 xclip 读取
+# ── 平台专属剪贴板写入 ──
+
+
+def _copy_macos(html_text: str) -> bool:
+    """macOS: 用 osascript 将 HTML 写入系统剪贴板 text/html MIME"""
+    # 对 AppleScript 转义: 双引号、反斜杠、换行
+    escaped = html_text \
+        .replace("\\", "\\\\") \
+        .replace('"', '\\"') \
+        .replace("\n", "\\n")
+
+    script = f'set the clipboard to "{escaped}" as «class HTML»'
+    try:
+        subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True, timeout=10, check=True
+        )
+        return True
+    except Exception as e:
+        print(f"⚠️  osascript 写入剪贴板出错: {e}", file=sys.stderr)
+        return False
+
+
+def _copy_linux(html_text: str) -> bool:
+    """Linux (X11): 用 xclip 将 HTML 写入剪贴板 text/html MIME"""
     tmpdir = tempfile.mkdtemp()
     html_file = os.path.join(tmpdir, "clip.html")
-
     try:
         with open(html_file, "w", encoding="utf-8") as f:
             f.write(html_text)
@@ -82,45 +111,46 @@ def copy_to_clipboard(html_text: str) -> bool:
         env = os.environ.copy()
         env['DISPLAY'] = env.get('DISPLAY', ':0')
 
-        # xclip -i -selection clipboard 会：
-        # 1. 读取文件内容
-        # 2. fork 为守护进程，向所有请求该剪贴板的 X11 客户端提供内容
-        # 3. 直到另一个写入将其覆盖，或 xclip 进程被杀死
         proc = subprocess.Popen(
-            [
-                "xclip",
-                "-selection", "clipboard",
-                "-t", "text/html",
-                "-i", html_file,
-            ],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            ["xclip", "-selection", "clipboard", "-t", "text/html", "-i", html_file],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-
-        # 等待 xclip 读完文件并 fork 完成
         proc.wait(timeout=10)
-
-        # xclip 已 fork 后台，临时文件可删除
         return True
 
     except FileNotFoundError:
-        print("⚠️  未找到 xclip，请运行: echo 123 | sudo -S apt install xclip", file=sys.stderr)
+        print("⚠️  未找到 xclip，请运行: sudo apt install xclip (Debian/Ubuntu)"
+              " 或 brew install xclip (macOS Homebrew)", file=sys.stderr)
         return False
     except subprocess.TimeoutExpired:
         proc.kill()
         print("⚠️  xclip 超时", file=sys.stderr)
         return False
     except Exception as e:
-        print(f"⚠️  写入剪贴板出错: {e}", file=sys.stderr)
+        print(f"⚠️  xclip 出错: {e}", file=sys.stderr)
         return False
     finally:
         import shutil
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def copy_to_clipboard(html_text: str) -> bool:
+    """根据当前系统选择合适的方式写入剪贴板"""
+    if SYSTEM == "Darwin":
+        return _copy_macos(html_text)
+    elif SYSTEM == "Linux":
+        return _copy_linux(html_text)
+    else:
+        print(f"⚠️  不支持的操作系统: {SYSTEM}", file=sys.stderr)
+        print("   当前仅支持 Linux (X11) 和 macOS", file=sys.stderr)
+        return False
+
+
+# ── 主程序 ──
+
+
 def main():
-    # ── 读取输入 ──
+    # 读取输入
     if len(sys.argv) > 1 and sys.argv[1] == '-p':
         md_text = ' '.join(sys.argv[2:])
     elif len(sys.argv) > 1:
@@ -136,11 +166,10 @@ def main():
         print("❌ 输入为空", file=sys.stderr)
         sys.exit(1)
 
-    # ── 转换并复制 ──
+    # 转换并复制
     full_html = convert(md_text)
     ok = copy_to_clipboard(full_html)
 
-    # ── 信息 ──
     lines = md_text.count('\n') + 1
     print(f"✅ 已复制到剪贴板！前往 Confluence 按 Ctrl+V 粘贴")
     print(f"   {len(full_html)} 字符 HTML / {lines} 行 Markdown")

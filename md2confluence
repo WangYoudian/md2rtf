@@ -4,5 +4,5 @@
 #       md2confluence file.md
 #       echo "**bold**" | md2confluence
 
-cd ~/workspace
-exec python3 md2confluence.py "$@"
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec python3 "$DIR/md2confluence.py" "$@"

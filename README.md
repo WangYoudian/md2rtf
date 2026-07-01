@@ -6,11 +6,20 @@
 
 ```
 Markdown → markdown 库 (Python) → HTML
-                                → xclip 写入系统剪贴板 (text/html)
+                                → 写入系统剪贴板 (text/html)
                                 → Confluence 粘贴为富文本
 ```
 
-核心思路是利用系统剪贴板的 `text/html` MIME 类型。`xclip` 将转换好的 HTML 写入 X11 剪贴板后，会作为守护进程持续为各应用提供剪贴板内容。
+核心思路是利用系统剪贴板的 `text/html` MIME 类型。脚本自动检测操作系统，选择合适的方式写入剪贴板。
+
+## 环境要求
+
+| 依赖                   | 用途                 | 安装                              |
+| ---------------------- | -------------------- | --------------------------------- |
+| **Python 3.12+** | 运行脚本             | 通常系统自带 / `brew install python` |
+| **`markdown` 库** | Markdown → HTML     | `pip install markdown`          |
+| **xclip** (Linux)   | 写 X11 剪贴板       | `sudo apt install xclip`        |
+| **osascript** (macOS) | 写 macOS 剪贴板     | 系统自带，无需额外安装              |
 
 ## 环境要求
 
@@ -25,27 +34,24 @@ Markdown → markdown 库 (Python) → HTML
 
 ## 安装
 
-### 1. 安装系统依赖
+### Linux (Debian/Ubuntu)
 
 ```bash
 sudo apt install xclip
+pip install markdown
 ```
 
-### 2. 安装 Python 依赖（如果尚未安装）
+### macOS
 
 ```bash
-export PATH="$HOME/.local/bin:$PATH"
-uv venv ~/workspace/.venv
-source ~/workspace/.venv/bin/activate
-uv pip install markdown
+# Homebrew 装 Python（如果没装）
+brew install python
+
+# 安装 Python 依赖
+pip3 install markdown
 ```
 
-### 3. 添加到 PATH（可选）
-
-```bash
-cp ~/workspace/md2confluence ~/.local/bin/
-export PATH="$HOME/.local/bin:$PATH"  # 可加到 ~/.bashrc
-```
+> macOS 使用系统自带的 `osascript` 写入剪贴板，无需额外安装工具。
 
 ## 用法
 
@@ -108,14 +114,15 @@ echo "## Title\n\n**bold** and *italic*" | ~/workspace/md2confluence
 ## 目录结构
 
 ```
-/home/bruce/workspace/
+md2rtf/
 ├── md2confluence          # Shell 入口脚本（bash）
-├── md2confluence.py       # Python 转换脚本（主程序）
+├── md2confluence.py       # Python 转换脚本（主程序，跨平台）
 └── README.md              # 本文件
 ```
 
 ## 注意事项
 
-- **xclip 后台进程**：每次运行后会留下一个 `xclip` 守护进程提供剪贴板服务。可用 `pkill xclip` 清理残留进程。该进程不会占用 CPU，仅占用少量内存。
-- **纯文本覆盖**：系统剪贴板目前仅设置 `text/html`，纯文本内容为空。粘贴时需要确保目标应用（如 Confluence）能识别 HTML MIME 类型。
-- **X11 会话**：依赖 X11 显示服务器（`DISPLAY=:0`），在纯终端（无 X）下不可用。
+- **macOS 安全权限**：首次运行使用 `osascript` 写入剪贴板时，macOS 可能会弹窗请求权限，允许即可。
+- **Linux xclip 后台进程**：每次运行后会留下一个 `xclip` 守护进程提供剪贴板服务。可用 `pkill xclip` 清理残留进程。该进程不占用 CPU，仅占用少量内存。
+- **X11 会话 (Linux)**：依赖 X11 显示服务器（`DISPLAY=:0`），在纯终端（无 X）下不可用。
+- **Confluence 粘贴**：确保 Confluence 编辑器中按 `Ctrl+V`（macOS 为 `Cmd+V`）粘贴，HTML 格式会自动识别。
