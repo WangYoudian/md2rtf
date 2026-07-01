@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# md2confluence - 将 Markdown 转为富文本复制到 Confluence
+# 用法: md2confluence < file.md
+#       md2confluence file.md
+#       echo "**bold**" | md2confluence
+
+cd ~/workspace
+exec python3 md2confluence.py "$@"
